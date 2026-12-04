@@ -146,6 +146,10 @@ export default function LocationsAdminPage() {
       const locs = await load();
       // Super admins start on every site; PMs on their own (if they have any yet).
       if (profile.isSuper || !locs.some((l) => isMySite(l, profile))) setScope("all");
+      // Opened from the Today page's "Sites to review" card.
+      const review = new URLSearchParams(window.location.search).get("review");
+      if (review === "mine" && locs.some((l) => isMySite(l, profile))) { setScope("mine"); setStatus("review"); }
+      else if (review) { setScope("all"); setStatus("review"); }
       setLoading(false);
     })();
   }, [router, load]);
@@ -432,17 +436,17 @@ export default function LocationsAdminPage() {
       </div>
 
       <div className="card">
-        <input placeholder="Search code, name, address, city..." value={q} onChange={(e) => setQ(e.target.value)} />
+        <input type="search" aria-label="Search sites" placeholder="Search code, name, address, city…" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="filter-row">
-          <div className="field">
-            <label>Show</label>
+          <label className="field">
+            <span>Show</span>
             <select value={scope} onChange={(e) => setScope(e.target.value)}>
               <option value="mine">My sites</option>
               <option value="all">All sites</option>
             </select>
-          </div>
-          <div className="field">
-            <label>Status</label>
+          </label>
+          <label className="field">
+            <span>Status</span>
             <select value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="all">All active</option>
               <option value="review">Needs review</option>
@@ -450,29 +454,29 @@ export default function LocationsAdminPage() {
               <option value="reviewed">Reviewed</option>
               <option value="archived">Archived</option>
             </select>
-          </div>
-          <div className="field">
-            <label>Project manager</label>
+          </label>
+          <label className="field">
+            <span>Project manager</span>
             <select value={pmFilter} onChange={(e) => setPmFilter(e.target.value)}>
               <option value="all">Any</option>
               {pmNames.map((n) => <option key={n} value={n}>{n}</option>)}
               <option value="none">No PM</option>
             </select>
-          </div>
-          <div className="field">
-            <label>Chain</label>
+          </label>
+          <label className="field">
+            <span>Chain</span>
             <select value={chainFilter} onChange={(e) => setChainFilter(e.target.value)}>
               <option value="all">Any</option>
               {chains.map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
-          </div>
-          <div className="field">
-            <label>Province</label>
+          </label>
+          <label className="field">
+            <span>Province</span>
             <select value={provFilter} onChange={(e) => setProvFilter(e.target.value)}>
               <option value="all">Any</option>
               {provinces.map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
-          </div>
+          </label>
         </div>
         <p className="muted" style={{ margin: "10px 0 0" }}>
           {filtered.length} site{filtered.length === 1 ? "" : "s"}

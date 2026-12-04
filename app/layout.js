@@ -1,6 +1,17 @@
 import "./globals.css";
+import { Outfit } from "next/font/google";
 import ServiceWorker from "./ServiceWorker";
 import Monitoring from "./Monitoring";
+
+// Outfit is downloaded at build time and served from this site with the app's own
+// files, so it loads with the page, doesn't make the text jump, and is saved for
+// offline use along with the rest of the app.
+const outfit = Outfit({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "800"],
+  display: "swap",
+  variable: "--font-outfit",
+});
 
 export const metadata = {
   title: "Coordinator Attendance",
@@ -21,7 +32,8 @@ export const metadata = {
 export const viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
+  // No maximumScale: people who need bigger text can pinch to zoom. Inputs are
+  // 16px or more, so phones don't zoom in on their own when a field is tapped.
   viewportFit: "cover",
   themeColor: "#1A6BA3",
 };
@@ -37,7 +49,7 @@ const desktopModeFix = `(function(){try{
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en">
+    <html lang="en" className={outfit.variable}>
       <head>
         <meta name="mobile-web-app-capable" content="yes" />
         <script dangerouslySetInnerHTML={{ __html: desktopModeFix }} />

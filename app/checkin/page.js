@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../../lib/supabaseClient";
 import { distanceMeters } from "../../lib/geo";
@@ -47,6 +47,18 @@ function writeCache(uid, data) {
 function fmtTime(iso) {
   return new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
+function fmtExpected(t) {
+  // "09:00:00" from the database -> "9:00 AM"
+  const [h, m] = String(t).split(":").map(Number);
+  const d = new Date();
+  d.setHours(h, m || 0, 0, 0);
+  return fmtTime(d.toISOString());
+}
+function fmtDuration(ms) {
+  const mins = Math.max(0, Math.floor(ms / 60000));
+  const h = Math.floor(mins / 60);
+  return h ? `${h} h ${mins % 60} m` : `${mins} m`;
+}
 function fmtHrs(inIso, outIso) {
   return ((new Date(outIso) - new Date(inIso)) / 3600000).toFixed(1);
 }
@@ -73,26 +85,66 @@ function draftKey(uid, locationId) {
 }
 
 const IconCheck = () => (
-  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" /><path d="M10 17l5-5-5-5" /><path d="M15 12H3" /></svg>
+  <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" /><path d="M10 17l5-5-5-5" /><path d="M15 12H3" /></svg>
 );
 const IconOut = () => (
-  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="M16 17l5-5-5-5" /><path d="M21 12H9" /></svg>
+  <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="M16 17l5-5-5-5" /><path d="M21 12H9" /></svg>
 );
-const IconCalendar = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M8 3v4" /><path d="M16 3v4" /><path d="M3 10h18" /></svg>
+const IconTick = ({ size = 14 }) => (
+  <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
 );
-const IconClock = () => (
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 3" /></svg>
+const IconMegaphone = () => (
+  <svg aria-hidden="true" className="notice-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1Z" /><path d="M15.5 8.5a5 5 0 0 1 0 7" /></svg>
+);
+const IconPin = () => (
+  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11Z" /><circle cx="12" cy="10" r="2.5" /></svg>
 );
 const IconHome = () => (
-  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /><path d="M9 22V12h6v10" /></svg>
+  <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /><path d="M9 22V12h6v10" /></svg>
 );
 const IconHistory = () => (
-  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l4 2" /></svg>
+  <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l4 2" /></svg>
 );
 const IconProfile = () => (
-  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" /></svg>
+  <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" /></svg>
 );
+
+// Bottom sheet: a dialog for screen readers, closes with Escape or a tap outside,
+// and gives focus back to the button that opened it.
+function Sheet({ title, onClose, children }) {
+  const ref = useRef(null);
+  const titleId = useId();
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const opener = document.activeElement;
+    ref.current?.focus({ preventScroll: true });
+    const onKey = (e) => {
+      if (e.key === "Escape") closeRef.current();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      if (opener && opener.isConnected && typeof opener.focus === "function") opener.focus({ preventScroll: true });
+    };
+  }, []);
+  return (
+    <div className="sheet-overlay" onClick={onClose}>
+      <div
+        className="sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        ref={ref}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h3 id={titleId}>{title}</h3>
+        {children}
+      </div>
+    </div>
+  );
+}
 
 export default function CheckinPage() {
   const router = useRouter();
@@ -124,10 +176,14 @@ export default function CheckinPage() {
   const [usingSaved, setUsingSaved] = useState(false); // showing data saved on the phone (offline)
   const [cameraSteps, setCameraSteps] = useState(null); // in-app camera open when set
   const [rejected, setRejected] = useState([]); // saved check-ins the server refused
+  const [nearby, setNearby] = useState(null); // { dist, inside } when location access is already allowed
+  const [, setClock] = useState(0); // re-render each minute so "time on site" stays current
 
+  const toastTimer = useRef(null);
   const showToast = (msg) => {
     setToast(msg);
-    setTimeout(() => setToast(""), 3500);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(""), 3500);
   };
 
   const bySite = useMemo(() => {
@@ -357,7 +413,7 @@ export default function CheckinPage() {
     const onOnline = () => {
       setIsOffline(false);
       if (userId) {
-        showToast("Back online — syncing...");
+        showToast("Back online. Syncing…");
         flushQueue(() => loadData(userId));
       }
     };
@@ -369,6 +425,41 @@ export default function CheckinPage() {
       window.removeEventListener("offline", onOffline);
     };
   }, [userId, loadData]);
+
+  const selectedLoc = sites.find((s) => s.location.id === selectedLocationId)?.location || null;
+  const checkedInNow = !!activeLocationId;
+
+  // Distance to the chosen site, shown on the site card before check-in. Only when the
+  // phone already allows location for this app: it never asks for permission by itself.
+  useEffect(() => {
+    setNearby(null);
+    if (!selectedLoc || selectedLoc.lat == null || checkedInNow || isOffline) return;
+    if (typeof navigator === "undefined" || !navigator.permissions || !navigator.geolocation) return;
+    let cancelled = false;
+    navigator.permissions
+      .query({ name: "geolocation" })
+      .then((p) => {
+        if (cancelled || p.state !== "granted") return;
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            if (cancelled) return;
+            const dist = Math.round(distanceMeters(pos.coords.latitude, pos.coords.longitude, selectedLoc.lat, selectedLoc.lng));
+            setNearby({ dist, inside: dist <= (selectedLoc.radius_meters || 200) });
+          },
+          () => {},
+          { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 }
+        );
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedLoc?.id, selectedLoc?.lat, selectedLoc?.lng, checkedInNow, isOffline]);
+
+  useEffect(() => {
+    if (!checkedInNow) return;
+    const t = setInterval(() => setClock((c) => c + 1), 60 * 1000);
+    return () => clearInterval(t);
+  }, [checkedInNow]);
 
   function dismissAnnouncement(id) {
     setDismissedIds((prev) => new Set(prev).add(id));
@@ -464,10 +555,13 @@ export default function CheckinPage() {
 
       const result = await submitAttendanceRecord(record);
       if (result.ok) {
+        const verb = action.type === "check_in" ? "Checked in" : "Checked out";
         showToast(
           is_flagged
-            ? `${action.type === "check_in" ? "Checked in" : "Checked out"} — ⚠️ ${Math.round(dist)}m from site`
-            : `${action.type === "check_in" ? "Checked in" : "Checked out"} ✓`
+            ? `${verb}, ${Math.round(dist)} m from the site. Your PM will see this.`
+            : action.type === "check_in"
+            ? `Checked in at ${fmtTime(record.captured_at)}`
+            : "Checked out. Nice work."
         );
         if (action.type === "check_out" && userId) {
           try { localStorage.removeItem(draftKey(userId, site.id)); } catch {}
@@ -505,7 +599,7 @@ export default function CheckinPage() {
   }
 
   async function handleSyncNow() {
-    showToast("Syncing...");
+    showToast("Syncing…");
     await flushQueue(() => loadData(userId));
     showToast("Sync complete");
   }
@@ -546,24 +640,42 @@ export default function CheckinPage() {
   if (loading) {
     return (
       <div className="container">
-        <p className="muted">Loading your sites...</p>
+        <p className="muted">Loading your sites…</p>
       </div>
     );
   }
 
   const today = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
 
-  const doneSites = Object.values(bySite).filter((v) => v.checkOut);
-  const activeSites = Object.values(bySite).filter((v) => v.checkIn && !v.checkOut);
-  const totalMs = doneSites.reduce((sum, v) => sum + (new Date(v.checkOut) - new Date(v.checkIn)), 0);
-  const visitCount = doneSites.length + activeSites.length;
-  let daySummaryText = "No visits yet";
-  if (visitCount > 0) {
-    const parts = [`${visitCount} ${visitCount === 1 ? "site visited" : "sites visited"}`];
-    if (totalMs > 0) parts.push(`${(totalMs / 3600000).toFixed(1)} hrs logged`);
-    if (activeSites.length > 0) parts.push("checked in now");
-    daySummaryText = parts.join(" · ");
+  const siteName = (id) => sites.find((s) => s.location.id === id)?.location.name || "Site";
+  const selectedAssign = sites.find((s) => s.location.id === selectedLocationId) || null;
+  const siteDetail = (s) =>
+    [s?.location?.address, s?.expected_time ? `Expected ${fmtExpected(s.expected_time)}` : null].filter(Boolean).join(" · ");
+  const visit = selectedLocationId ? bySite[selectedLocationId] : null;
+  const onSiteFor = visit?.checkIn && !visit?.checkOut ? fmtDuration(new Date() - new Date(visit.checkIn)) : "";
+
+  // Sync status, shown as a pill in the header.
+  const sync = isOffline
+    ? { cls: "pending", text: "Offline" }
+    : pendingCount > 0
+    ? { cls: "pending", text: `${pendingCount} to sync` }
+    : usingSaved
+    ? { cls: "pending", text: "Saved copy" }
+    : { cls: "ok", text: "All synced" };
+
+  // Today: every check-in and check-out, oldest first.
+  const timeline = todaysLogs.map((l) => ({
+    key: l.id,
+    label: `${l.type === "check_in" ? "Checked in" : "Checked out"} · ${siteName(l.location_id)}`,
+    time: fmtTime(l.captured_at),
+  }));
+  if (onSiteFor) timeline.push({ key: "now", label: "On site now", time: onSiteFor });
+  if (timeline.length === 0 && selectedAssign?.expected_time) {
+    timeline.push({ key: "exp", label: `Expected at ${selectedAssign.location.name}`, time: fmtExpected(selectedAssign.expected_time) });
   }
+
+  const doneSites = Object.values(bySite).filter((v) => v.checkOut);
+  const totalMs = doneSites.reduce((sum, v) => sum + (new Date(v.checkOut) - new Date(v.checkIn)), 0);
 
   return (
     <div className="container">
@@ -575,15 +687,22 @@ export default function CheckinPage() {
             <span className="muted">{today}</span>
           </div>
         </div>
-        {isHrAdmin && (
-          <button className="link" onClick={() => router.push("/admin")}>Admin Dashboard</button>
-        )}
+        <div className="header-side">
+          <span className={`sync-pill ${sync.cls}`}>
+            {sync.cls === "ok" ? <IconTick /> : <span className="offline-dot" aria-hidden="true" />}
+            {sync.text}
+          </span>
+          {isHrAdmin && (
+            <button className="link" onClick={() => router.push("/admin")}>Admin</button>
+          )}
+        </div>
       </div>
 
       {announcements.filter((a) => !dismissedIds.has(a.id)).map((a) => (
-        <div className="announce-banner" key={a.id}>
-          <span>📣 {a.message}</span>
-          <button className="link" onClick={() => dismissAnnouncement(a.id)}>✕</button>
+        <div className="notice" key={a.id}>
+          <IconMegaphone />
+          <p>{a.message}</p>
+          <button className="link icon-btn" aria-label="Dismiss announcement" onClick={() => dismissAnnouncement(a.id)}>✕</button>
         </div>
       ))}
 
@@ -592,28 +711,28 @@ export default function CheckinPage() {
           {isOffline && (
             <div className="offline-banner">
               <span className="offline-dot" />
-              You're offline — check-ins will be saved and synced automatically
+              You're offline. Check-ins are saved on your phone and sync by themselves.
             </div>
           )}
 
           {usingSaved && !isOffline && (
             <div className="offline-banner">
               <span className="offline-dot" />
-              Can't reach the server — showing your saved sites
+              Can't reach the server. Showing your saved sites.
             </div>
           )}
 
           {pendingCount > 0 && (
-            <div className="card status-pending">
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <span>⏳ {pendingCount} check-in{pendingCount > 1 ? "s" : ""} waiting to sync</span>
+            <div className="card tint-pending">
+              <div className="row-between">
+                <span>{pendingCount} check-in{pendingCount > 1 ? "s" : ""} waiting to sync</span>
                 <button className="secondary" style={{ width: "auto" }} onClick={handleSyncNow}>Sync now</button>
               </div>
             </div>
           )}
 
           {rejected.map((r) => (
-            <div className="error-box" key={r.id}>
+            <div className="error-box" role="alert" key={r.id}>
               <div>
                 A {r.type === "check_out" ? "check-out" : "check-in"} saved on {new Date(r.captured_at).toLocaleString()} couldn&apos;t be uploaded: {r.reason}
                 {" "}Let your project manager know.
@@ -625,11 +744,11 @@ export default function CheckinPage() {
             </div>
           ))}
 
-          {error && <div className="error-box">{error}</div>}
+          {error && <div className="error-box" role="alert">{error}</div>}
 
           {sites.length === 0 && (
             <div className="card">
-              <p className="muted">
+              <p className="muted" style={{ margin: 0 }}>
                 {isHrAdmin
                   ? "This is the coordinator check-in screen. Admin accounts aren't assigned to sites."
                   : "No sites assigned to you yet. Ask your project manager to assign you a site."}
@@ -638,11 +757,10 @@ export default function CheckinPage() {
           )}
 
           {sites.length > 0 && leaveToday && (
-            <div className="leave-status-card">
-              <div className="lsc-top">
-                <span>{REASON_LABELS[leaveToday.reason]} today</span>
-              </div>
-              <p>{leaveToday.note || "No additional note."}</p>
+            <div className="card tint-info leave-status-card">
+              <p className="card-label">Today</p>
+              <p className="card-title">{REASON_LABELS[leaveToday.reason]}</p>
+              <p className="muted">{leaveToday.note || "No note added."}</p>
               <button className="secondary" style={{ width: "auto" }} onClick={handleRemoveLeave} disabled={busy}>
                 Remove
               </button>
@@ -651,123 +769,144 @@ export default function CheckinPage() {
 
           {sites.length > 0 && !leaveToday && (
             <>
-              <div className="field-label">Today's site</div>
-              <button
-                className="select-trigger"
-                disabled={!!activeLocationId}
-                onClick={() => setSheet("select")}
-              >
-                📍 {selectedSite?.name || "Select a site"}
-              </button>
-              <div className="helper-text">
-                <span>ⓘ</span>
-                <span>Make sure you're selecting the correct site before checking in.</span>
-              </div>
-
-              <div className="action-zone">
-                <button
-                  className={`big-btn ${nextAction === "check_out" ? "checked-in" : ""}`}
-                  disabled={busy || selectedStatus === "done" || !selectedLocationId}
-                  onClick={openBigButton}
-                >
-                  {nextAction === "check_out" ? <IconOut /> : <IconCheck />}
-                  {busy ? "Working..." : nextAction === "check_out" ? "Check Out" : "Check In"}
-                </button>
-                <div className="status-line">
-                  {selectedStatus === "done"
-                    ? "Completed today"
-                    : selectedStatus === "active"
-                    ? `Checked in at ${fmtTime(bySite[selectedLocationId].checkIn)}`
-                    : "Not checked in yet"}
+              <section className="card site-card" aria-labelledby="site-label">
+                <div className="row-between top">
+                  <div style={{ minWidth: 0 }}>
+                    <p className="card-label" id="site-label">Today's site</p>
+                    <p className="card-title" id="site-name">{selectedSite?.name || "Choose a site"}</p>
+                    {siteDetail(selectedAssign) && <p className="muted site-detail">{siteDetail(selectedAssign)}</p>}
+                  </div>
+                  {!activeLocationId && sites.length > 1 && (
+                    <button
+                      className="change-btn"
+                      aria-haspopup="dialog"
+                      aria-describedby="site-name"
+                      onClick={() => setSheet("select")}
+                    >
+                      Change
+                    </button>
+                  )}
                 </div>
-              </div>
+                {nearby && selectedStatus !== "done" && (
+                  <p className={`near-line ${nearby.inside ? "ok" : "far"}`}>
+                    <IconPin />
+                    {nearby.inside
+                      ? `You're at the site · about ${nearby.dist} m from the pin`
+                      : `About ${nearby.dist >= 1000 ? `${(nearby.dist / 1000).toFixed(1)} km` : `${nearby.dist} m`} from the site`}
+                  </p>
+                )}
+                {activeLocationId && <p className="muted site-detail" style={{ marginTop: 10 }}>You're checked in here. Check out before you switch sites.</p>}
+              </section>
+
+              {selectedStatus === "done" ? (
+                <section className="card done-card">
+                  <span className="done-icon"><IconTick size={28} /></span>
+                  <p className="card-title">Visit complete</p>
+                  <p className="muted">
+                    {fmtTime(visit.checkIn)} to {fmtTime(visit.checkOut)} · {fmtHrs(visit.checkIn, visit.checkOut)} hrs on site
+                  </p>
+                  {sites.length > 1 && (
+                    <button className="secondary" style={{ width: "auto" }} onClick={() => setSheet("select")}>
+                      Choose another site
+                    </button>
+                  )}
+                </section>
+              ) : (
+                <div className="action-zone">
+                  <button
+                    className={`big-btn ${nextAction === "check_out" ? "checked-in" : ""}`}
+                    disabled={busy || !selectedLocationId}
+                    onClick={openBigButton}
+                  >
+                    {nextAction === "check_out" ? <IconOut /> : <IconCheck />}
+                    {busy ? "Working…" : nextAction === "check_out" ? "Check Out" : "Check In"}
+                  </button>
+                  <div className="status-line" aria-live="polite">
+                    {selectedStatus === "active"
+                      ? `Checked in at ${fmtTime(visit.checkIn)} · ${onSiteFor} on site`
+                      : "Not checked in yet"}
+                  </div>
+                </div>
+              )}
 
               {selectedStatus === "active" && (
                 <div className="notes-block">
-                  <div className="field-label">Visit notes / report</div>
+                  <label className="notes-label" htmlFor="visit-notes">Visit notes <span className="muted">(saved as you type)</span></label>
                   <textarea
-                    placeholder="Add any notes about this visit..."
+                    id="visit-notes"
+                    placeholder="Stock levels, display issues, anything to report…"
                     value={draftNote}
                     onChange={(e) => onNotesChange(e.target.value)}
                   />
                 </div>
               )}
-
-              {!anyVisitToday && (
-                <div className="leave-row">
-                  <button className="leave-btn" onClick={() => setSheet("leave")}>
-                    <IconCalendar /> Mark Day Off / Leave
-                  </button>
-                </div>
-              )}
-
-              <div className="day-summary">
-                <span className="ds-icon"><IconClock /></span>
-                <div>
-                  <div className="ds-label">Today so far</div>
-                  <div className="ds-value">{daySummaryText}</div>
-                </div>
-              </div>
-
-              {selectedLocationId && (
-                <div className="stat-row">
-                  <div className="stat-card">
-                    <div className="sv">{bySite[selectedLocationId]?.checkIn ? fmtTime(bySite[selectedLocationId].checkIn) : "—:—"}</div>
-                    <div className="sl">Check-in</div>
-                  </div>
-                  <div className="stat-card">
-                    <div className="sv">{bySite[selectedLocationId]?.checkOut ? fmtTime(bySite[selectedLocationId].checkOut) : "—:—"}</div>
-                    <div className="sl">Check-out</div>
-                  </div>
-                  <div className="stat-card">
-                    <div className="sv">
-                      {bySite[selectedLocationId]?.checkIn && bySite[selectedLocationId]?.checkOut
-                        ? fmtHrs(bySite[selectedLocationId].checkIn, bySite[selectedLocationId].checkOut)
-                        : "—"}
-                    </div>
-                    <div className="sl">Total hrs</div>
-                  </div>
-                </div>
-              )}
             </>
+          )}
+
+          {sites.length > 0 && (
+            <section className="today-block" aria-labelledby="today-h">
+              <div className="row-between">
+                <h2 id="today-h">Today</h2>
+                {totalMs > 0 && <span className="muted">{(totalMs / 3600000).toFixed(1)} hrs logged</span>}
+              </div>
+              {timeline.length > 0 ? (
+                <ol className="timeline">
+                  {timeline.map((t) => (
+                    <li key={t.key}>
+                      <span>{t.label}</span>
+                      <span className="muted">{t.time}</span>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="muted" style={{ margin: 0 }}>No visits yet today.</p>
+              )}
+            </section>
+          )}
+
+          {sites.length > 0 && !leaveToday && !anyVisitToday && (
+            <button className="link leave-link" onClick={() => setSheet("leave")}>
+              Not working today? Mark day off or leave
+            </button>
           )}
         </>
       )}
 
       {tab === "history" && (
         <div>
-          <h2 style={{ marginTop: 4 }}>History</h2>
-          <p className="muted" style={{ marginTop: -6 }}>Your attendance record</p>
+          <h2 className="page-title">History</h2>
+          <p className="muted page-sub">Your last 30 days</p>
           {historyRows === null && (
-            <p className="muted">{isOffline ? "History needs a connection. It will load when you're back online." : "Loading..."}</p>
+            <p className="muted">{isOffline ? "History needs a connection. It will load when you're back online." : "Loading…"}</p>
           )}
           {historyRows && historyRows.length === 0 && <p className="muted">No activity in the last 30 days.</p>}
           {historyRows && historyRows.map((row) => (
-            <div className="history-entry" key={row.dayStr}>
-              <div className="history-day">{row.date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}</div>
-              {row.leave && (
-                <div className="history-visit">
-                  <span>{REASON_LABELS[row.leave.reason]}</span>
-                  <span className="muted">{row.leave.note || ""}</span>
-                </div>
-              )}
-              {row.visits.map((v, i) => (
-                <div className="history-visit" key={i}>
-                  <span>{v.name}</span>
-                  <span className="muted">
-                    {v.checkIn ? fmtTime(v.checkIn) : "—"} – {v.checkOut ? fmtTime(v.checkOut) : "—"}
-                    {v.checkIn && v.checkOut ? ` · ${fmtHrs(v.checkIn, v.checkOut)} hrs` : ""}
-                  </span>
-                </div>
-              ))}
-            </div>
+            <section className="history-entry" key={row.dayStr}>
+              <h3 className="history-day">{row.date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}</h3>
+              <ul className="timeline">
+                {row.leave && (
+                  <li>
+                    <span>{REASON_LABELS[row.leave.reason]}{row.leave.note ? <span className="muted"> · {row.leave.note}</span> : null}</span>
+                  </li>
+                )}
+                {row.visits.map((v, i) => (
+                  <li key={i}>
+                    <span>{v.name}</span>
+                    <span className="muted">
+                      {v.checkIn ? fmtTime(v.checkIn) : "—"} – {v.checkOut ? fmtTime(v.checkOut) : "—"}
+                      {v.checkIn && v.checkOut ? ` · ${fmtHrs(v.checkIn, v.checkOut)} hrs` : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
           ))}
         </div>
       )}
 
       {tab === "profile" && (
         <div>
-          <h2 style={{ marginTop: 4 }}>Profile</h2>
+          <h2 className="page-title">Profile</h2>
           <div className="card">
             <p style={{ fontWeight: 700, marginBottom: 2 }}>{fullName}</p>
             <p className="muted" style={{ marginTop: 0 }}>{email}</p>
@@ -775,7 +914,7 @@ export default function CheckinPage() {
           </div>
           {isHrAdmin && (
             <button className="secondary" style={{ marginBottom: 10 }} onClick={() => router.push("/admin")}>
-              Admin Dashboard
+              Admin pages
             </button>
           )}
           <button className="secondary" onClick={handleLogout}>Log out</button>
@@ -786,109 +925,104 @@ export default function CheckinPage() {
         <CameraCapture steps={cameraSteps} onDone={onPhotosTaken} onCancel={onCameraCancel} />
       )}
 
-      {toast && <div className="toast">{toast}</div>}
+      {toast && <div className="toast" role="status">{toast}</div>}
 
       {sheet === "select" && (
-        <div className="sheet-overlay" onClick={() => setSheet(null)}>
-          <div className="sheet" onClick={(e) => e.stopPropagation()}>
-            <h3>Choose today's site</h3>
+        <Sheet title="Choose today's site" onClose={() => setSheet(null)}>
             <p className="muted">Pick the site you're visiting. You can't switch once you check in.</p>
-            {sites.map(({ location }) => (
+            {sites.map((s) => (
               <button
-                key={location.id}
-                className={`reason-option ${selectedLocationId === location.id ? "selected" : ""}`}
+                key={s.location.id}
+                className={`reason-option site-option ${selectedLocationId === s.location.id ? "selected" : ""}`}
+                aria-pressed={selectedLocationId === s.location.id}
                 onClick={() => {
-                  setSelectedLocationId(location.id);
+                  setSelectedLocationId(s.location.id);
                   setSheet(null);
                 }}
               >
-                📍 {location.name}
+                <span className="so-name">{s.location.name}</span>
+                {siteDetail(s) && <span className="so-detail">{siteDetail(s)}</span>}
+                {bySite[s.location.id]?.checkOut && <span className="so-detail">Visited today</span>}
               </button>
             ))}
-          </div>
-        </div>
+        </Sheet>
       )}
 
       {sheet === "confirm" && (
-        <div className="sheet-overlay" onClick={() => setSheet(null)}>
-          <div className="sheet" onClick={(e) => e.stopPropagation()}>
-            <h3>{nextAction === "check_out" ? "Confirm check-out" : "Confirm check-in"}</h3>
-            <p className="muted">
-              {selectedSite?.name} — {nextAction === "check_out"
-                ? "we'll capture your GPS location and a quick selfie next."
-                : "we'll capture your GPS location, a selfie, then a photo of the site."}
-            </p>
+        <Sheet title="Check in" onClose={() => setSheet(null)}>
+            <p className="muted">{selectedSite?.name}. It takes about a minute.</p>
+            <ol className="steps">
+              <li><span className="step-num">1</span>Take a selfie</li>
+              <li><span className="step-num">2</span>Take a photo of the store front</li>
+              <li><span className="step-num">3</span>We save your location</li>
+            </ol>
             <div className="sheet-actions">
-              <button className="primary" onClick={() => proceedToCapture(nextAction)}>Continue</button>
+              <button className="primary" onClick={() => proceedToCapture("check_in")}>Open camera</button>
               <button className="secondary" onClick={() => setSheet(null)}>Cancel</button>
             </div>
-          </div>
-        </div>
+        </Sheet>
       )}
 
-      {sheet === "summary" && selectedLocationId && (
-        <div className="sheet-overlay" onClick={() => setSheet(null)}>
-          <div className="sheet" onClick={(e) => e.stopPropagation()}>
-            <h3>Visit summary</h3>
+      {sheet === "summary" && selectedLocationId && bySite[selectedLocationId]?.checkIn && (
+        <Sheet title="Check out" onClose={() => setSheet(null)}>
             <p className="muted">
-              {selectedSite?.name} · checked in at {fmtTime(bySite[selectedLocationId].checkIn)}
+              {selectedSite?.name} · checked in at {fmtTime(bySite[selectedLocationId].checkIn)}. One selfie and you're done.
             </p>
-            <div className="field-label">Notes / report</div>
+            <label className="notes-label" htmlFor="summary-notes">Visit notes <span className="muted">(optional)</span></label>
             <textarea
-              placeholder="Add any notes about this visit..."
+              id="summary-notes"
+              placeholder="Stock levels, display issues, anything to report…"
               value={draftNote}
               onChange={(e) => onNotesChange(e.target.value)}
             />
             <div className="sheet-actions">
-              <button className="primary" onClick={() => setSheet("confirm")}>Continue to check out</button>
-              <button className="secondary" onClick={() => setSheet(null)}>Back</button>
+              <button className="primary sea" onClick={() => proceedToCapture("check_out")}>Take selfie and check out</button>
+              <button className="secondary" onClick={() => setSheet(null)}>Cancel</button>
             </div>
-          </div>
-        </div>
+        </Sheet>
       )}
 
       {sheet === "leave" && (
-        <div className="sheet-overlay" onClick={() => setSheet(null)}>
-          <div className="sheet" onClick={(e) => e.stopPropagation()}>
-            <h3>Mark Day Off / Leave</h3>
+        <Sheet title="Mark Day Off / Leave" onClose={() => { setSheet(null); setError(""); }}>
             <p className="muted">No photo or GPS needed for this.</p>
             {Object.entries(REASON_LABELS).map(([key, label]) => (
               <button
                 key={key}
                 className={`reason-option ${leaveReason === key ? "selected" : ""}`}
+                aria-pressed={leaveReason === key}
                 onClick={() => setLeaveReason(key)}
               >
                 {label}
               </button>
             ))}
-            <div className="field-label">Note (optional)</div>
+            <label className="notes-label" htmlFor="leave-note">Note <span className="muted">(optional)</span></label>
             <textarea
+              id="leave-note"
               placeholder="Anything HR should know?"
               value={leaveNote}
               onChange={(e) => setLeaveNote(e.target.value)}
             />
-            {error && <div className="error-box">{error}</div>}
+            {error && <div className="error-box" role="alert">{error}</div>}
             <div className="sheet-actions">
               <button className="primary" disabled={busy} onClick={handleSubmitLeave}>
-                {busy ? "Saving..." : "Submit"}
+                {busy ? "Saving…" : "Submit"}
               </button>
               <button className="secondary" onClick={() => { setSheet(null); setError(""); }}>Cancel</button>
             </div>
-          </div>
-        </div>
+        </Sheet>
       )}
 
-      <div className="bottom-nav">
-        <button className={tab === "home" ? "active" : ""} onClick={() => setTab("home")}>
+      <nav className="bottom-nav" aria-label="Main">
+        <button className={tab === "home" ? "active" : ""} aria-current={tab === "home" ? "page" : undefined} onClick={() => setTab("home")}>
           <IconHome /> Home
         </button>
-        <button className={tab === "history" ? "active" : ""} onClick={() => setTab("history")}>
+        <button className={tab === "history" ? "active" : ""} aria-current={tab === "history" ? "page" : undefined} onClick={() => setTab("history")}>
           <IconHistory /> History
         </button>
-        <button className={tab === "profile" ? "active" : ""} onClick={() => setTab("profile")}>
+        <button className={tab === "profile" ? "active" : ""} aria-current={tab === "profile" ? "page" : undefined} onClick={() => setTab("profile")}>
           <IconProfile /> Profile
         </button>
-      </div>
+      </nav>
     </div>
   );
 }

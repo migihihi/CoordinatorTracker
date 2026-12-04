@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { supabase } from "../../lib/supabaseClient";
 import { ROLE_LABELS } from "../../lib/adminAuth";
@@ -10,7 +11,8 @@ export default function AdminNav({ me, title }) {
   const pathname = usePathname();
 
   const links = [
-    { href: "/admin", label: "Attendance" },
+    { href: "/admin", label: "Today" },
+    { href: "/admin/records", label: "Records" },
     { href: "/admin/coordinators", label: me?.isSuper ? "Coordinators" : "My Coordinators" },
     { href: "/admin/locations", label: "Sites" },
     { href: "/admin/announcements", label: "Announcements" },
@@ -50,15 +52,17 @@ export default function AdminNav({ me, title }) {
           <button className="link" onClick={handleLogout}>Log out</button>
         </div>
       </div>
-      <nav className="admin-nav">
+      {/* Real links, so a page can be opened in a new tab (Ctrl/Cmd-click). */}
+      <nav className="admin-nav" aria-label="Admin pages">
         {links.map((l) => (
-          <button
+          <Link
             key={l.href}
+            href={l.href}
             className={`tab-btn ${pathname === l.href ? "active" : ""}`}
-            onClick={() => router.push(l.href)}
+            aria-current={pathname === l.href ? "page" : undefined}
           >
             {l.label}
-          </button>
+          </Link>
         ))}
       </nav>
     </>

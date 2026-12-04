@@ -296,29 +296,29 @@ export default function CoordinatorsPage() {
               You&apos;ll get a temporary password to send them. They set their own password the first time they sign in.
             </p>
             <div className="filter-row">
-              <div className="field" style={{ flex: 1, minWidth: 200 }}>
-                <label>Full name</label>
+              <label className="field" style={{ flex: 1, minWidth: 200 }}>
+                <span>Full name</span>
                 <input value={newCoord.full_name} autoComplete="off"
                   onChange={(e) => setNewCoord({ ...newCoord, full_name: e.target.value })} />
-              </div>
-              <div className="field" style={{ flex: 1, minWidth: 200 }}>
-                <label>Email</label>
+              </label>
+              <label className="field" style={{ flex: 1, minWidth: 200 }}>
+                <span>Email</span>
                 <input type="email" value={newCoord.email} autoComplete="off" autoCapitalize="none"
                   onChange={(e) => setNewCoord({ ...newCoord, email: e.target.value })} />
-              </div>
-              <div className="field" style={{ flex: 1, minWidth: 170 }}>
-                <label>Mobile number</label>
+              </label>
+              <label className="field" style={{ flex: 1, minWidth: 170 }}>
+                <span>Mobile number</span>
                 <input type="tel" inputMode="tel" placeholder="0917 123 4567" value={newCoord.mobile} autoComplete="off"
                   onChange={(e) => setNewCoord({ ...newCoord, mobile: e.target.value })} />
-              </div>
+              </label>
               {me.isSuper && (
-                <div className="field" style={{ minWidth: 180 }}>
-                  <label>Admin</label>
+                <label className="field" style={{ minWidth: 180 }}>
+                  <span>Admin</span>
                   <select value={newCoord.admin_id} onChange={(e) => setNewCoord({ ...newCoord, admin_id: e.target.value })}>
                     <option value="">No admin yet</option>
                     {admins.map((a) => <option key={a.id} value={a.id}>{a.full_name || a.email}</option>)}
                   </select>
-                </div>
+                </label>
               )}
             </div>
             <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
@@ -336,19 +336,19 @@ export default function CoordinatorsPage() {
 
       <div className="card">
         <div className="filter-row">
-          <div className="field" style={{ flex: 1, minWidth: 200 }}>
-            <label>Search</label>
+          <label className="field" style={{ flex: 1, minWidth: 200 }}>
+            <span>Search</span>
             <input placeholder="Name, email or mobile" value={search} onChange={(e) => setSearch(e.target.value)} />
-          </div>
+          </label>
           {me.isSuper && (
-            <div className="field" style={{ minWidth: 200 }}>
-              <label>Admin</label>
+            <label className="field" style={{ minWidth: 200 }}>
+              <span>Admin</span>
               <select value={adminFilter} onChange={(e) => setAdminFilter(e.target.value)}>
                 <option value="all">All admins</option>
                 {admins.map((a) => <option key={a.id} value={a.id}>{a.full_name || a.email}</option>)}
                 <option value="unassigned">Unassigned</option>
               </select>
-            </div>
+            </label>
           )}
         </div>
         {inactiveCount > 0 && (

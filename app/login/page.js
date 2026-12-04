@@ -60,12 +60,17 @@ export default function LoginPage() {
         <h1>{titleByMode[mode]}</h1>
         <p className="muted" style={{ marginBottom: 16 }}>Coordinator Attendance Tracking</p>
 
-        {error && <div className="error-box">{error}</div>}
-        {confirmMsg && <div className="card" style={{ background: "#ecfdf5", borderColor: "#a7f3d0", marginBottom: 12 }}>{confirmMsg}</div>}
+        {error && <div className="error-box" role="alert">{error}</div>}
+        {confirmMsg && <div role="status" className="card" style={{ background: "#ecfdf5", borderColor: "#a7f3d0", marginBottom: 12 }}>{confirmMsg}</div>}
 
         <form onSubmit={handleSubmit}>
           <input
             type="email"
+            name="email"
+            aria-label="Email"
+            autoComplete="email"
+            autoCapitalize="none"
+            spellCheck={false}
             placeholder="Email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
@@ -74,6 +79,9 @@ export default function LoginPage() {
           {mode !== "forgot" && (
             <input
               type="password"
+              name="password"
+              aria-label="Password"
+              autoComplete="current-password"
               placeholder="Password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -84,7 +92,7 @@ export default function LoginPage() {
           <button className="primary" type="submit" disabled={loading}>
             {loading && <span className="spinner" />}
             {loading
-              ? "Please wait..."
+              ? "Please wait…"
               : mode === "forgot"
               ? "Send reset link"
               : "Sign In"}

@@ -194,33 +194,33 @@ export default function ActivityPage() {
           ))}
         </div>
         <div className="filter-row">
-          <div className="field">
-            <label>From</label>
+          <label className="field">
+            <span>From</span>
             <input type="date" value={fromDate} max={toDate || undefined}
               onChange={(e) => { setPreset("custom"); setFromDate(e.target.value); }} />
-          </div>
-          <div className="field">
-            <label>To</label>
+          </label>
+          <label className="field">
+            <span>To</span>
             <input type="date" value={toDate} min={fromDate || undefined}
               onChange={(e) => { setPreset("custom"); setToDate(e.target.value); }} />
-          </div>
-          <div className="field" style={{ minWidth: 170 }}>
-            <label>Type</label>
+          </label>
+          <label className="field" style={{ minWidth: 170 }}>
+            <span>Type</span>
             <select value={category} onChange={(e) => setCategory(e.target.value)}>
               {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
             </select>
-          </div>
-          <div className="field" style={{ minWidth: 190 }}>
-            <label>Person</label>
+          </label>
+          <label className="field" style={{ minWidth: 190 }}>
+            <span>Person</span>
             <select value={person} onChange={(e) => setPerson(e.target.value)}>
               <option value="all">Everyone</option>
               {people.map((p) => <option key={p.id} value={p.id}>{p.full_name}</option>)}
             </select>
-          </div>
-          <div className="field" style={{ flex: 1, minWidth: 180 }}>
-            <label>Search</label>
+          </label>
+          <label className="field" style={{ flex: 1, minWidth: 180 }}>
+            <span>Search</span>
             <input placeholder="e.g. site name, deactivated" value={search} onChange={(e) => setSearch(e.target.value)} />
-          </div>
+          </label>
           <button className="secondary" style={{ width: "auto" }} onClick={exportCsv}
             disabled={exporting || !fromDate || !toDate || fromDate > toDate}>
             {exporting ? "Preparing..." : "Export CSV"}
