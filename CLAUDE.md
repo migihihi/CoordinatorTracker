@@ -32,7 +32,7 @@ Key SQL helpers: `is_super_admin()`, `is_hr_admin()` (true for admins and super 
 ## Other rules already in place
 - Check-in photos are compressed on the device: selfie max 560 px, site photo max 720 px, JPEG quality 0.55.
 - The `purge-old-photos` edge function, run by cron, deletes photos older than **60 days**. The attendance rows are kept.
-- `verify_attendance` (a DB trigger) checks distance and site status, and that the photo files exist in storage.
+- `verify_attendance` (a DB trigger) checks distance and site status, and that the photo files exist in storage. A check-out needs a check-in at the same site in the 24 hours before the check-out's own `captured_at`, not before the sync time, so check-outs saved offline still sync the next day (v1.9.1). Records older than 7 days are refused.
 - `lib/offlineQueue.js` queues check-ins while offline. Postgres errors P0001, 23503 and 23514 are permanent and go to a rejected list. A 23505 duplicate counts as success.
 - Edge functions:
   - `create-admin`: a super admin creates admin accounts.
@@ -49,8 +49,8 @@ Key SQL helpers: `is_super_admin()`, `is_hr_admin()` (true for admins and super 
 ## Local dev
 `npm install && npm run dev`. This needs `.env.local` with `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`. Get them from Supabase → Project Settings → API, and never commit them.
 
-## Open items (as of v1.9.0, Dec 2026)
-- **PM accounts:** create admin accounts for Joel Casimiro, Lalaine Ymasa, Jessica Maniclang and Lauren Avenido, using exactly those full names.
+## Open items (as of v1.9.1, Dec 2026)
+- **PM accounts:** done. Joel Casimiro, Lalaine Ymasa, Jessica Maniclang, Lauren Avenido and Rose Maninang have admin accounts.
 - **744 sites still flagged for review:** the PMs clear them from the Sites page.
 - **Leftover tables:** temporary tables from the one-off map matching and import can be dropped: `geo_staging`, `geo_result`, `osm_places`, `osm_tiles`, `imp`, plus the functions `geo_match()`, `geo_match3()`, `osm_tile_claim()` and `geo_claim(int)`. The `geo-lookup` edge function is already a stub that returns 410; it can be deleted from the dashboard.
 - **JCI Manila Clubhouse** has no site code yet.
