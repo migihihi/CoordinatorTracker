@@ -1,94 +1,120 @@
 "use client";
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "../../lib/supabaseClient";
 import { requireAdmin, fetchAll, localDateKey, startOfLocalDay } from "../../lib/adminAuth";
+import { isMySite } from "../../lib/sites";
+import { formatMobile } from "../../lib/mobile";
 import AdminNav from "./AdminNav";
 
-const REASON_LABELS = { day_off: "Day Off", sick_leave: "Sick Leave", absent: "Absent" };
-const GRACE_MS = 30 * 60 * 1000; // 30 min grace past expected_time before flagging "missed"
-const TABLE_LIMIT = 300; // rows shown on screen; CSV always has everything in range
+// Admin landing page (v1.10.0): where every coordinator is today, and what needs a look.
+// The full record of past days, the CSV export and the leave list are on /admin/records.
 
-const LOG_COLUMNS =
-  "id, type, captured_at, lat, lng, distance_from_site_m, is_flagged, photo_url, site_photo_url, photos_deleted_at, synced_at, notes, coordinator_id, location_id, profiles(full_name), locations(name, address)";
+const REASON_LABELS = { day_off: "Day off", sick_leave: "Sick leave", absent: "Absent" };
+const GRACE_MS = 30 * 60 * 1000; // same 30-minute grace as the Records page's missed check-ins
+const REFRESH_MS = 2 * 60 * 1000;
 
-function csvCell(v) {
-  const s = v == null ? "" : String(v);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
+const STATUS = {
+  in: { label: "Checked in", cls: "info" },
+  late: { label: "Not in yet", cls: "pending" },
+  none: { label: "No visit yet", cls: "done" },
+  done: { label: "Done", cls: "ok" },
+  leave: { label: "On leave", cls: "done" },
+};
 
-function toCsv(rows, adminNameFor) {
-  const header = [
-    "Coordinator", "Admin", "Location", "Type", "Date", "Time", "Captured At (ISO)",
-    "Lat", "Lng", "Distance from site (m)", "Flagged", "Synced late", "Notes",
-  ];
-  const lines = [header.join(",")];
-  rows.forEach((r) => {
-    const syncedLate = r.synced_at && new Date(r.synced_at) - new Date(r.captured_at) > 5 * 60 * 1000;
-    const d = new Date(r.captured_at);
-    lines.push([
-      r.profiles?.full_name || "",
-      adminNameFor(r.coordinator_id),
-      r.locations?.name || "",
-      r.type === "check_in" ? "Check In" : "Check Out",
-      localDateKey(d),
-      d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      r.captured_at,
-      r.lat,
-      r.lng,
-      r.distance_from_site_m ?? "",
-      r.is_flagged ? "YES" : "",
-      syncedLate ? "YES" : "",
-      r.notes || "",
-    ].map(csvCell).join(","));
-  });
-  return lines.join("\n");
-}
-
-function addDays(key, n) {
-  const d = startOfLocalDay(key);
-  d.setDate(d.getDate() + n);
-  return localDateKey(d);
-}
-
-const PRESETS = [
-  { id: "today", label: "Today", range: () => [localDateKey(), localDateKey()] },
-  { id: "yesterday", label: "Yesterday", range: () => { const y = addDays(localDateKey(), -1); return [y, y]; } },
-  { id: "7d", label: "Last 7 days", range: () => [addDays(localDateKey(), -6), localDateKey()] },
-  { id: "month", label: "This month", range: () => { const t = localDateKey(); return [t.slice(0, 8) + "01", t]; } },
-  {
-    id: "lastmonth", label: "Last month", range: () => {
-      const now = new Date();
-      const first = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-      const last = new Date(now.getFullYear(), now.getMonth(), 0);
-      return [localDateKey(first), localDateKey(last)];
-    },
-  },
+const FILTERS = [
+  { id: "all", label: "All" },
+  { id: "in", label: "Checked in" },
+  { id: "late", label: "Not in yet" },
+  { id: "flag", label: "Far from site" },
+  { id: "done", label: "Done" },
+  { id: "leave", label: "On leave" },
 ];
 
-export default function AdminPage() {
+function fmtTime(iso) {
+  return iso ? new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "—";
+}
+function fmtExpected(t) {
+  if (!t) return "";
+  const [h, m] = t.split(":").map(Number);
+  const d = new Date();
+  d.setHours(h, m, 0, 0);
+  return fmtTime(d.toISOString());
+}
+function expectedPassed(t, now) {
+  if (!t) return false;
+  const [h, m] = t.split(":").map(Number);
+  const d = new Date(now);
+  d.setHours(h, m, 0, 0);
+  return now - d >= GRACE_MS;
+}
+
+export default function TodayPage() {
   const router = useRouter();
   const [me, setMe] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [section, setSection] = useState("attendance"); // attendance | missed | leave
   const [error, setError] = useState("");
-
-  // people (scoped by RLS: an admin gets their coordinators, super admin gets everyone)
   const [people, setPeople] = useState([]);
-  const [adminFilter, setAdminFilter] = useState("all"); // super admin only: all | unassigned | <admin id>
-
-  // attendance for the chosen range
-  const [preset, setPreset] = useState("7d");
-  const [fromDate, setFromDate] = useState(() => PRESETS[2].range()[0]);
-  const [toDate, setToDate] = useState(() => PRESETS[2].range()[1]);
   const [logs, setLogs] = useState([]);
-  const [logsLoading, setLogsLoading] = useState(false);
-  const [flaggedOnly, setFlaggedOnly] = useState(false);
-  const [exporting, setExporting] = useState(false);
-
   const [leaves, setLeaves] = useState([]);
-  const [missed, setMissed] = useState([]);
-  const [photoUrls, setPhotoUrls] = useState({});
+  const [assigns, setAssigns] = useState([]);
+  const [review, setReview] = useState(null); // { total, mine }
+  const [loadedAt, setLoadedAt] = useState(null);
+  const [filter, setFilter] = useState("all");
+  const [adminFilter, setAdminFilter] = useState("all");
+  const [, setTick] = useState(0);
+
+  const load = useCallback(async () => {
+    const todayStart = startOfLocalDay(localDateKey());
+    const [p, l, lv, a] = await Promise.all([
+      supabase.from("profiles").select("id, full_name, email, mobile, role, admin_id, active"),
+      supabase
+        .from("attendance_logs")
+        .select("id, coordinator_id, location_id, type, captured_at, is_flagged, distance_from_site_m, locations(name)")
+        .gte("captured_at", todayStart.toISOString())
+        .order("captured_at", { ascending: true }),
+      supabase.from("leave_records").select("coordinator_id, reason, note").eq("leave_date", localDateKey()),
+      supabase
+        .from("location_assignments")
+        .select("coordinator_id, location_id, expected_time, store_label, locations(name, active)")
+        .eq("active", true),
+    ]);
+    const err = p.error || l.error || lv.error || a.error;
+    setError(err ? err.message : "");
+    setPeople(p.data || []);
+    setLogs(l.data || []);
+    setLeaves(lv.data || []);
+    setAssigns((a.data || []).filter((x) => x.locations?.active !== false));
+    setLoadedAt(new Date());
+  }, []);
+
+  useEffect(() => {
+    (async () => {
+      const profile = await requireAdmin(router);
+      if (!profile) return;
+      setMe(profile);
+      await load();
+      setLoading(false);
+      // Sites to review: a count for the side card (every admin can see every site).
+      try {
+        const flagged = await fetchAll(() =>
+          supabase.from("locations").select("id, pm_names, created_by").eq("needs_review", true).neq("active", false)
+        );
+        setReview({ total: flagged.length, mine: flagged.filter((s) => isMySite(s, profile)).length });
+      } catch {
+        setReview(null);
+      }
+    })();
+  }, [router, load]);
+
+  // Keep the board fresh while it's open, and the "updated" line honest.
+  useEffect(() => {
+    if (!me) return;
+    const refresh = setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
+    const clock = setInterval(() => setTick((t) => t + 1), 30 * 1000);
+    return () => { clearInterval(refresh); clearInterval(clock); };
+  }, [me, load]);
 
   const adminsById = useMemo(() => {
     const map = {};
@@ -96,366 +122,223 @@ export default function AdminPage() {
     return map;
   }, [people]);
 
-  const coordAdmin = useMemo(() => {
-    const map = {};
-    people.forEach((p) => { map[p.id] = p.admin_id || null; });
-    return map;
-  }, [people]);
+  const rows = useMemo(() => {
+    const now = new Date();
+    const leaveBy = {};
+    leaves.forEach((l) => { leaveBy[l.coordinator_id] = l; });
+    const logsBy = {};
+    logs.forEach((l) => { (logsBy[l.coordinator_id] ||= []).push(l); });
+    const assignBy = {};
+    assigns.forEach((a) => { (assignBy[a.coordinator_id] ||= []).push(a); });
 
-  const adminNameFor = useCallback((coordId) => {
-    const aid = coordAdmin[coordId];
-    if (!aid) return "";
-    return adminsById[aid]?.full_name || (me && aid === me.id ? me.full_name : "");
-  }, [coordAdmin, adminsById, me]);
+    return people
+      .filter((p) => p.role === "coordinator" && p.active !== false)
+      .map((p) => {
+        const mine = logsBy[p.id] || [];
+        const myAssigns = (assignBy[p.id] || []).slice().sort((a, b) => (a.expected_time || "99").localeCompare(b.expected_time || "99"));
+        const leave = leaveBy[p.id] || null;
+        // Per site: the latest check-in and whether a check-out followed it.
+        const visits = {};
+        mine.forEach((l) => {
+          const v = (visits[l.location_id] ||= { name: l.locations?.name || "Site", in: null, out: null });
+          if (l.type === "check_in") { v.in = l.captured_at; v.out = null; } else v.out = l.captured_at;
+        });
+        const vs = Object.values(visits);
+        const active = vs.find((v) => v.in && !v.out);
+        const last = mine[mine.length - 1];
+        const flagged = mine.filter((l) => l.is_flagged);
+        const firstIn = mine.find((l) => l.type === "check_in");
+        const lastOut = [...mine].reverse().find((l) => l.type === "check_out");
+        const nextExpected = myAssigns.find((a) => a.expected_time);
+        const assignedName = (a) => (a ? `${a.locations?.name || "Site"}${a.store_label ? ` · ${a.store_label}` : ""}` : "");
 
-  const passesAdminFilter = useCallback((coordId) => {
+        let status;
+        if (active) status = "in";
+        else if (mine.length) status = "done";
+        else if (leave) status = "leave";
+        else if (nextExpected && expectedPassed(nextExpected.expected_time, now)) status = "late";
+        else status = "none";
+
+        let site;
+        if (active) site = active.name;
+        else if (last) site = last.locations?.name || "Site";
+        else if (leave) site = REASON_LABELS[leave.reason] || "Leave";
+        else site = assignedName(nextExpected || myAssigns[0]) || "No site assigned";
+
+        return {
+          id: p.id,
+          name: p.full_name || p.email,
+          mobile: p.mobile,
+          adminId: p.admin_id || null,
+          status,
+          site,
+          leave,
+          flagged,
+          expected: nextExpected ? fmtExpected(nextExpected.expected_time) : "",
+          in: firstIn ? fmtTime(firstIn.captured_at) : "—",
+          out: status === "done" && lastOut ? fmtTime(lastOut.captured_at) : "—",
+          order: { in: 0, late: 1, none: 2, done: 3, leave: 4 }[status],
+        };
+      })
+      .sort((a, b) => (b.flagged.length > 0) - (a.flagged.length > 0) || a.order - b.order || a.name.localeCompare(b.name));
+  }, [people, logs, leaves, assigns]);
+
+  const scoped = rows.filter((r) => {
     if (!me?.isSuper || adminFilter === "all") return true;
-    const aid = coordAdmin[coordId] || null;
-    return adminFilter === "unassigned" ? !aid : aid === adminFilter;
-  }, [me, adminFilter, coordAdmin]);
-
-  const rangeQuery = useCallback(() => {
-    const start = startOfLocalDay(fromDate);
-    const end = startOfLocalDay(toDate);
-    end.setDate(end.getDate() + 1);
-    return supabase
-      .from("attendance_logs")
-      .select(LOG_COLUMNS)
-      .gte("captured_at", start.toISOString())
-      .lt("captured_at", end.toISOString())
-      .order("captured_at", { ascending: false });
-  }, [fromDate, toDate]);
-
-  // initial load: who am I, people, leave, missed check-ins
-  useEffect(() => {
-    (async () => {
-      const profile = await requireAdmin(router);
-      if (!profile) return;
-      setMe(profile);
-
-      const todayStart = startOfLocalDay(localDateKey());
-      const [{ data: peopleData }, { data: leaveData }, { data: assignData }, { data: todayIns }] = await Promise.all([
-        supabase.from("profiles").select("id, full_name, email, role, admin_id"),
-        supabase
-          .from("leave_records")
-          .select("id, leave_date, reason, note, created_at, coordinator_id, profiles(full_name)")
-          .order("leave_date", { ascending: false })
-          .limit(200),
-        supabase
-          .from("location_assignments")
-          .select("coordinator_id, location_id, expected_time, profiles(full_name, active), locations(name, active)")
-          .eq("active", true),
-        supabase
-          .from("attendance_logs")
-          .select("coordinator_id, location_id")
-          .eq("type", "check_in")
-          .gte("captured_at", todayStart.toISOString()),
-      ]);
-
-      setPeople(peopleData || []);
-      setLeaves(leaveData || []);
-
-      const now = new Date();
-      const checkedInToday = new Set((todayIns || []).map((l) => `${l.coordinator_id}_${l.location_id}`));
-      const todayKey = localDateKey();
-      const onLeaveToday = new Set((leaveData || []).filter((l) => l.leave_date === todayKey).map((l) => l.coordinator_id));
-      setMissed((assignData || []).filter((a) => {
-        if (!a.expected_time) return false;
-        if (onLeaveToday.has(a.coordinator_id)) return false; // marked day off / leave
-
-        if (a.profiles?.active === false || a.locations?.active === false) return false;
-        const [h, m] = a.expected_time.split(":").map(Number);
-        const expected = new Date();
-        expected.setHours(h, m, 0, 0);
-        if (now - expected < GRACE_MS) return false;
-        return !checkedInToday.has(`${a.coordinator_id}_${a.location_id}`);
-      }));
-
-      setLoading(false);
-    })();
-  }, [router]);
-
-  // attendance table for the selected range
-  useEffect(() => {
-    if (!me) return;
-    if (!fromDate || !toDate || fromDate > toDate) return;
-    let cancelled = false;
-    (async () => {
-      setLogsLoading(true);
-      setError("");
-      const { data, error: err } = await rangeQuery().limit(TABLE_LIMIT + 1);
-      if (cancelled) return;
-      if (err) setError(err.message);
-      setLogs(data || []);
-      setLogsLoading(false);
-    })();
-    return () => { cancelled = true; };
-  }, [me, fromDate, toDate, rangeQuery]);
-
-  function applyPreset(id) {
-    const p = PRESETS.find((x) => x.id === id);
-    const [f, t] = p.range();
-    setPreset(id);
-    setFromDate(f);
-    setToDate(t);
-  }
-
-  async function viewPhoto(path) {
-    if (!path) return;
-    setError("");
-    if (photoUrls[path]) {
-      window.open(photoUrls[path], "_blank");
-      return;
-    }
-    // Open the tab right away (phones block tabs opened after a delay), then point it at the photo.
-    const tab = window.open("", "_blank");
-    const { data, error: err } = await supabase.storage.from("attendance-photos").createSignedUrl(path, 60 * 10);
-    if (err || !data?.signedUrl) {
-      if (tab) tab.close();
-      setError("Couldn't open that photo. It may have been deleted.");
-      return;
-    }
-    setPhotoUrls((prev) => ({ ...prev, [path]: data.signedUrl }));
-    if (tab) tab.location.href = data.signedUrl;
-    else window.location.href = data.signedUrl;
-  }
-
-  async function exportCsv() {
-    if (fromDate > toDate) {
-      setError("The start date is after the end date.");
-      return;
-    }
-    setExporting(true);
-    setError("");
-    try {
-      let rows = await fetchAll(rangeQuery);
-      rows = rows.filter((l) => passesAdminFilter(l.coordinator_id));
-      if (flaggedOnly) rows = rows.filter((l) => l.is_flagged);
-      const csv = toCsv(rows, adminNameFor);
-      const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = fromDate === toDate
-        ? `attendance_${fromDate}.csv`
-        : `attendance_${fromDate}_to_${toDate}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
-      // record the download in the super admins' activity log
-      await supabase.rpc("log_csv_export", {
-        p_kind: "attendance", p_from: fromDate, p_to: toDate, p_rows: rows.length,
-        p_filters: { flagged_only: flaggedOnly, admin_filter: adminFilter },
-      });
-    } catch (e) {
-      setError(e.message || "Export failed.");
-    } finally {
-      setExporting(false);
-    }
-  }
-
-  const visibleLogs = logs
-    .slice(0, TABLE_LIMIT)
-    .filter((l) => passesAdminFilter(l.coordinator_id))
-    .filter((l) => !flaggedOnly || l.is_flagged);
-  const visibleMissed = missed.filter((a) => passesAdminFilter(a.coordinator_id));
-  const visibleLeaves = leaves.filter((l) => passesAdminFilter(l.coordinator_id));
+    if (adminFilter === "mine") return r.adminId === me.id;
+    if (adminFilter === "unassigned") return !r.adminId;
+    return r.adminId === adminFilter;
+  });
+  const count = (id) => (id === "all" ? scoped.length : id === "flag" ? scoped.filter((r) => r.flagged.length).length : scoped.filter((r) => r.status === id).length);
+  const shown = scoped.filter((r) => filter === "all" || (filter === "flag" ? r.flagged.length > 0 : r.status === filter));
+  const attention = [
+    ...scoped.filter((r) => r.flagged.length).map((r) => ({ kind: "flag", r })),
+    ...scoped.filter((r) => r.status === "late").map((r) => ({ kind: "late", r })),
+  ];
   const adminOptions = Object.values(adminsById).sort((a, b) => (a.full_name || "").localeCompare(b.full_name || ""));
 
   if (loading) {
     return (
       <div className="admin-container">
-        <p className="muted">Loading dashboard...</p>
+        <p className="muted">Loading today…</p>
       </div>
     );
   }
 
+  const mins = loadedAt ? Math.floor((Date.now() - loadedAt) / 60000) : 0;
+  const updated = mins < 1 ? "updated just now" : `updated ${mins} min ago`;
+  const dateLine = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+
   return (
     <div className="admin-container">
-      <AdminNav me={me} title={me.isSuper ? "Super Admin Dashboard" : "HR Dashboard"} />
+      <AdminNav me={me} title="Today" />
 
-      {error && <div className="error-box">{error}</div>}
-
-      {me.isSuper && (
-        <div className="card">
-          <div className="filter-row">
-            <div className="field" style={{ minWidth: 220 }}>
-              <label>Show coordinators of</label>
-              <select value={adminFilter} onChange={(e) => setAdminFilter(e.target.value)}>
-                <option value="all">All admins</option>
-                {adminOptions.map((a) => (
-                  <option key={a.id} value={a.id}>{a.full_name || a.email}</option>
-                ))}
-                <option value="unassigned">Unassigned coordinators</option>
-              </select>
-            </div>
-          </div>
+      <div className="page-head">
+        <p className="muted" style={{ margin: 0 }}>
+          {dateLine} · {updated}{" "}
+          <button className="link" onClick={load}>Refresh</button>
+        </p>
+        <div className="page-actions">
+          <Link className="btn secondary" href="/admin/records">Records and CSV export</Link>
+          <Link className="btn primary" href="/admin/announcements">Send announcement</Link>
         </div>
-      )}
-
-      <div className="tab-row">
-        <button className={`tab-btn ${section === "attendance" ? "active" : ""}`} onClick={() => setSection("attendance")}>
-          Attendance
-        </button>
-        <button className={`tab-btn ${section === "missed" ? "active" : ""}`} onClick={() => setSection("missed")}>
-          Missed check-ins {visibleMissed.length > 0 && `(${visibleMissed.length})`}
-        </button>
-        <button className={`tab-btn ${section === "leave" ? "active" : ""}`} onClick={() => setSection("leave")}>
-          Day Off / Leave
-        </button>
       </div>
 
-      {section === "attendance" && (
-        <>
-          <div className="card">
-            <h2 style={{ marginBottom: 4 }}>Date range</h2>
-            <p className="muted" style={{ marginTop: 0 }}>Applies to the table below and to the CSV export.</p>
-            <div className="chip-row">
-              {PRESETS.map((p) => (
-                <button key={p.id} className={`chip ${preset === p.id ? "active" : ""}`} onClick={() => applyPreset(p.id)}>
-                  {p.label}
-                </button>
-              ))}
-            </div>
-            <div className="filter-row">
-              <div className="field">
-                <label>From</label>
-                <input type="date" value={fromDate} max={toDate || undefined}
-                  onChange={(e) => { setPreset("custom"); setFromDate(e.target.value); }} />
-              </div>
-              <div className="field">
-                <label>To</label>
-                <input type="date" value={toDate} min={fromDate || undefined}
-                  onChange={(e) => { setPreset("custom"); setToDate(e.target.value); }} />
-              </div>
-              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.9rem", paddingBottom: 10 }}>
-                <input type="checkbox" style={{ width: "auto", margin: 0 }} checked={flaggedOnly}
-                  onChange={(e) => setFlaggedOnly(e.target.checked)} />
-                Flagged only
+      {error && <div className="error-box" role="alert">{error}</div>}
+
+      <div className="today-grid">
+        <section className="card board" aria-labelledby="board-h">
+          <div className="board-top">
+            <h2 id="board-h">Coordinators</h2>
+            {me.isSuper && (
+              <label className="inline-field">
+                <span>PM</span>
+                <select value={adminFilter} onChange={(e) => setAdminFilter(e.target.value)}>
+                  <option value="all">All PMs</option>
+                  <option value="mine">My coordinators</option>
+                  {adminOptions.filter((a) => a.id !== me.id).map((a) => (
+                    <option key={a.id} value={a.id}>{a.full_name || a.email}</option>
+                  ))}
+                  <option value="unassigned">No PM</option>
+                </select>
               </label>
-              <button className="primary" style={{ width: "auto", marginLeft: "auto" }} onClick={exportCsv}
-                disabled={exporting || !fromDate || !toDate || fromDate > toDate}>
-                {exporting ? "Preparing CSV..." : "Export CSV"}
-              </button>
-            </div>
-            {fromDate > toDate && <p className="muted" style={{ color: "var(--danger)" }}>Start date is after end date.</p>}
+            )}
           </div>
 
-          <div className="card" style={{ overflowX: "auto" }}>
-            {logsLoading && <p className="muted" style={{ marginTop: 0 }}>Loading...</p>}
-            {logs.length > TABLE_LIMIT && (
-              <p className="muted" style={{ marginTop: 0 }}>
-                Showing the latest {TABLE_LIMIT} records in this range. Export CSV to get all of them.
-              </p>
-            )}
-            <table>
+          <div className="filter-pills" role="group" aria-label="Filter by status">
+            {FILTERS.map((f) => (
+              <button
+                key={f.id}
+                className={`pill ${filter === f.id ? "active" : ""}`}
+                aria-pressed={filter === f.id}
+                onClick={() => setFilter(f.id)}
+              >
+                {f.label}
+                <span className="pill-count">{count(f.id)}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="table-scroll">
+            <table className="board-table">
               <thead>
                 <tr>
-                  <th>Coordinator</th>
-                  {me.isSuper && <th>Admin</th>}
-                  <th>Location</th>
-                  <th>Type</th>
-                  <th>Captured</th>
-                  <th>Distance</th>
-                  <th>Notes</th>
-                  <th>Photos</th>
+                  <th scope="col">Coordinator</th>
+                  <th scope="col">Site</th>
+                  <th scope="col">Status</th>
+                  <th scope="col" className="num">In</th>
+                  <th scope="col" className="num">Out</th>
                 </tr>
               </thead>
               <tbody>
-                {visibleLogs.map((log) => {
-                  const syncedLate = log.synced_at && new Date(log.synced_at) - new Date(log.captured_at) > 5 * 60 * 1000;
-                  return (
-                    <tr key={log.id} className={log.is_flagged ? "flagged-row" : ""}>
-                      <td>{log.profiles?.full_name || "—"}</td>
-                      {me.isSuper && <td>{adminNameFor(log.coordinator_id) || <span className="muted">Unassigned</span>}</td>}
-                      <td>{log.locations?.name || "—"}</td>
-                      <td>{log.type === "check_in" ? "Check In" : "Check Out"}</td>
-                      <td>
-                        {new Date(log.captured_at).toLocaleString()}
-                        {syncedLate && <span className="badge pending" style={{ marginLeft: 6 }}>synced late</span>}
-                      </td>
-                      <td>
-                        {log.distance_from_site_m != null ? `${log.distance_from_site_m}m` : "—"}
-                        {log.is_flagged && <span className="badge flagged" style={{ marginLeft: 6 }}>flagged</span>}
-                      </td>
-                      <td style={{ whiteSpace: "normal", maxWidth: 220 }}>{log.notes || "—"}</td>
-                      <td>
-                        {log.photos_deleted_at ? (
-                          <span className="muted" title="Photos are kept for 60 days">Deleted (60 days)</span>
-                        ) : log.photo_url || log.site_photo_url ? (
-                          <span className="photo-links">
-                            {log.photo_url && <button className="link" onClick={() => viewPhoto(log.photo_url)}>Selfie</button>}
-                            {log.site_photo_url && <button className="link" onClick={() => viewPhoto(log.site_photo_url)}>Site</button>}
-                          </span>
-                        ) : "—"}
-                      </td>
-                    </tr>
-                  );
-                })}
+                {shown.map((r) => (
+                  <tr key={r.id}>
+                    <td className="strong">{r.name}</td>
+                    <td className="wrap">
+                      {r.site}
+                      {r.status === "late" && r.expected && <span className="muted"> · expected {r.expected}</span>}
+                    </td>
+                    <td>
+                      <span className="status-cell">
+                        <span className={`badge ${STATUS[r.status].cls}`}>{STATUS[r.status].label}</span>
+                        {r.flagged.length > 0 && <span className="badge flagged">Far from site</span>}
+                      </span>
+                    </td>
+                    <td className="num">{r.in}</td>
+                    <td className="num">{r.out}</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
-            {!logsLoading && visibleLogs.length === 0 && (
-              <p className="muted" style={{ marginTop: 10 }}>No attendance records in this date range.</p>
-            )}
           </div>
-        </>
-      )}
+          {shown.length === 0 && (
+            <p className="muted" style={{ margin: 0 }}>
+              {scoped.length === 0 ? "No coordinators here yet. Add them on the Coordinators page." : "Nobody matches this filter right now."}
+            </p>
+          )}
+        </section>
 
-      {section === "missed" && (
-        <div className="card" style={{ overflowX: "auto" }}>
-          <p className="muted" style={{ marginTop: 0 }}>
-            Assigned sites with an expected check-in time that has passed (30 min grace) and no check-in logged yet today.
-          </p>
-          <table>
-            <thead>
-              <tr>
-                <th>Coordinator</th>
-                {me.isSuper && <th>Admin</th>}
-                <th>Location</th>
-                <th>Expected time</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibleMissed.map((a, i) => (
-                <tr key={i} className="flagged-row">
-                  <td>{a.profiles?.full_name || "—"}</td>
-                  {me.isSuper && <td>{adminNameFor(a.coordinator_id) || <span className="muted">Unassigned</span>}</td>}
-                  <td>{a.locations?.name || "—"}</td>
-                  <td>{a.expected_time?.slice(0, 5)}</td>
-                </tr>
+        <aside className="today-side">
+          <section className="card" aria-labelledby="attn-h">
+            <h2 id="attn-h">Needs your attention</h2>
+            {attention.length === 0 && <p className="muted" style={{ margin: 0 }}>Nothing right now. Late check-ins and check-ins far from the site show up here.</p>}
+            <div className="attn-list">
+              {attention.map(({ kind, r }) => (
+                <div key={`${kind}-${r.id}`} className={`attn-item ${kind}`}>
+                  {kind === "flag" ? (
+                    <>
+                      <p className="attn-title">
+                        Checked {r.flagged[0].type === "check_out" ? "out" : "in"} {r.flagged[0].distance_from_site_m ?? "?"} m from the site
+                      </p>
+                      <p className="muted">{r.name} · {r.flagged[0].locations?.name || "Site"} · {fmtTime(r.flagged[0].captured_at)}</p>
+                      <Link href="/admin/records">See photos in Records</Link>
+                    </>
+                  ) : (
+                    <>
+                      <p className="attn-title">Not checked in, expected {r.expected}</p>
+                      <p className="muted">{r.name} · {r.site}</p>
+                      {r.mobile && <a href={`tel:${r.mobile}`}>Call {formatMobile(r.mobile)}</a>}
+                    </>
+                  )}
+                </div>
               ))}
-            </tbody>
-          </table>
-          {visibleMissed.length === 0 && <p className="muted" style={{ marginTop: 10 }}>Nothing missed so far today.</p>}
-        </div>
-      )}
+            </div>
+          </section>
 
-      {section === "leave" && (
-        <div className="card" style={{ overflowX: "auto" }}>
-          <table>
-            <thead>
-              <tr>
-                <th>Coordinator</th>
-                {me.isSuper && <th>Admin</th>}
-                <th>Date</th>
-                <th>Reason</th>
-                <th>Note</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibleLeaves.map((l) => (
-                <tr key={l.id}>
-                  <td>{l.profiles?.full_name || "—"}</td>
-                  {me.isSuper && <td>{adminNameFor(l.coordinator_id) || <span className="muted">Unassigned</span>}</td>}
-                  <td>{l.leave_date}</td>
-                  <td><span className="badge pending">{REASON_LABELS[l.reason] || l.reason}</span></td>
-                  <td style={{ whiteSpace: "normal", maxWidth: 300 }}>{l.note || "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {visibleLeaves.length === 0 && <p className="muted" style={{ marginTop: 10 }}>No leave records yet.</p>}
-        </div>
-      )}
+          {review && review.total > 0 && (
+            <section className="card" aria-labelledby="rev-h">
+              <h2 id="rev-h">Sites to review</h2>
+              <p className="muted" style={{ marginTop: 0 }}>
+                {review.total} site {review.total === 1 ? "pin still needs" : "pins still need"} a PM to confirm {review.total === 1 ? "it" : "them"}.
+                {review.mine > 0 && ` Yours: ${review.mine}.`}
+              </p>
+              <Link className="btn secondary" href={review.mine > 0 ? "/admin/locations?review=mine" : "/admin/locations?review=all"}>
+                {review.mine > 0 ? "Review my sites" : "Review sites"}
+              </Link>
+            </section>
+          )}
+        </aside>
+      </div>
     </div>
   );
 }

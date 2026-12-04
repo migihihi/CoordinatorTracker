@@ -194,15 +194,15 @@ export default function TeamPage() {
               You&apos;ll get a temporary password to send them. If the email already has an account, it&apos;s promoted instead.
             </p>
             <form onSubmit={(e) => createAdmin(e, "super_admin")} className="filter-row">
-              <div className="field" style={{ flex: 1, minWidth: 180 }}>
-                <label>Full name</label>
+              <label className="field" style={{ flex: 1, minWidth: 180 }}>
+                <span>Full name</span>
                 <input value={newSuper.full_name} onChange={(e) => setNewSuper({ ...newSuper, full_name: e.target.value })} />
-              </div>
-              <div className="field" style={{ flex: 1, minWidth: 200 }}>
-                <label>Email</label>
+              </label>
+              <label className="field" style={{ flex: 1, minWidth: 200 }}>
+                <span>Email</span>
                 <input type="email" value={newSuper.email} autoCapitalize="none"
                   onChange={(e) => setNewSuper({ ...newSuper, email: e.target.value })} />
-              </div>
+              </label>
               <button type="submit" className="primary" style={{ width: "auto", marginBottom: 0 }} disabled={creating}>
                 {creating ? "Creating..." : "Create super admin"}
               </button>
@@ -261,14 +261,14 @@ export default function TeamPage() {
           You&apos;ll get a temporary password to send them; they set their own at first sign-in. Admins only see the coordinators assigned to them.
         </p>
         <form onSubmit={createAdmin} className="filter-row">
-          <div className="field" style={{ flex: 1, minWidth: 180 }}>
-            <label>Full name</label>
+          <label className="field" style={{ flex: 1, minWidth: 180 }}>
+            <span>Full name</span>
             <input value={newAdmin.full_name} onChange={(e) => setNewAdmin({ ...newAdmin, full_name: e.target.value })} />
-          </div>
-          <div className="field" style={{ flex: 1, minWidth: 200 }}>
-            <label>Email</label>
+          </label>
+          <label className="field" style={{ flex: 1, minWidth: 200 }}>
+            <span>Email</span>
             <input type="email" value={newAdmin.email} onChange={(e) => setNewAdmin({ ...newAdmin, email: e.target.value })} />
-          </div>
+          </label>
           <button type="submit" className="primary" style={{ width: "auto", marginBottom: 0 }} disabled={creating}>
             {creating ? "Creating..." : "Create admin"}
           </button>
@@ -318,10 +318,10 @@ export default function TeamPage() {
           {unassignedCount > 0 && <> <strong>{unassignedCount} unassigned.</strong></>}
         </p>
         <div className="filter-row" style={{ marginBottom: 10 }}>
-          <div className="field" style={{ flex: 1, minWidth: 200 }}>
-            <label>Search</label>
+          <label className="field" style={{ flex: 1, minWidth: 200 }}>
+            <span>Search</span>
             <input placeholder="Name or email" value={search} onChange={(e) => setSearch(e.target.value)} />
-          </div>
+          </label>
           <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.9rem", paddingBottom: 10 }}>
             <input type="checkbox" style={{ width: "auto", margin: 0 }} checked={onlyUnassigned}
               onChange={(e) => setOnlyUnassigned(e.target.checked)} />
