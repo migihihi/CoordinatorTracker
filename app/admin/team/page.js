@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { supabase } from "../../../lib/supabaseClient";
 import { requireAdmin } from "../../../lib/adminAuth";
 import AdminNav from "../AdminNav";
+import ActionMenu from "../ActionMenu";
 import CredentialsCard from "../CredentialsCard";
 
 // Super admin only: create admins and super admins, assign coordinators to admins.
@@ -224,24 +225,31 @@ export default function TeamPage() {
                       <td>{p.full_name}{isMe && <span className="badge done" style={{ marginLeft: 6 }}>You</span>}</td>
                       <td>{p.email}</td>
                       <td>{p.active === false ? <span className="badge flagged">Deactivated</span> : <span className="badge ok">Active</span>}</td>
-                      <td style={{ whiteSpace: "nowrap" }}>
+                      <td className="cell-actions">
                         {isMe ? (
                           <span className="muted">Another super admin can change your access</span>
                         ) : (
-                          <>
-                            {p.active !== false && (
-                              <button className="link" disabled={savingId === p.id} onClick={() => resetPassword(p)}>
-                                Reset password
-                              </button>
-                            )}
-                            <button className="link" disabled={savingId === p.id || lastOne} onClick={() => setActive(p, p.active === false)}>
-                              {p.active === false ? "Reactivate" : "Deactivate"}
-                            </button>
-                            <button className="link" style={{ color: "var(--danger)" }} disabled={savingId === p.id || lastOne}
-                              onClick={() => removeSuperAccess(p)}>
-                              Remove super admin access
-                            </button>
-                          </>
+                          <ActionMenu
+                            label={`Actions for ${p.full_name || p.email}`}
+                            disabled={savingId === p.id}
+                            items={[
+                              p.active !== false && { label: "Reset password", onSelect: () => resetPassword(p) },
+                              {
+                                label: p.active === false ? "Reactivate" : "Deactivate",
+                                disabled: lastOne,
+                                hint: lastOne ? "Needs another active super admin" : undefined,
+                                onSelect: () => setActive(p, p.active === false),
+                              },
+                              { divider: true },
+                              {
+                                label: "Remove super admin access",
+                                danger: true,
+                                disabled: lastOne,
+                                hint: lastOne ? "Needs another active super admin" : undefined,
+                                onSelect: () => removeSuperAccess(p),
+                              },
+                            ]}
+                          />
                         )}
                       </td>
                     </tr>
@@ -291,18 +299,17 @@ export default function TeamPage() {
                   <td>{a.email}</td>
                   <td>{people.filter((p) => p.role === "coordinator" && p.admin_id === a.id).length}</td>
                   <td>{a.active === false ? <span className="badge flagged">Deactivated</span> : <span className="badge ok">Active</span>}</td>
-                  <td style={{ whiteSpace: "nowrap" }}>
-                    {a.active !== false && (
-                      <button className="link" disabled={savingId === a.id} onClick={() => resetPassword(a)}>
-                        Reset password
-                      </button>
-                    )}
-                    <button className="link" disabled={savingId === a.id} onClick={() => setActive(a, a.active === false)}>
-                      {a.active === false ? "Reactivate" : "Deactivate"}
-                    </button>
-                    <button className="link" style={{ color: "var(--danger)" }} disabled={savingId === a.id} onClick={() => removeAdminRights(a)}>
-                      Remove admin rights
-                    </button>
+                  <td className="cell-actions">
+                    <ActionMenu
+                      label={`Actions for ${a.full_name || a.email}`}
+                      disabled={savingId === a.id}
+                      items={[
+                        a.active !== false && { label: "Reset password", onSelect: () => resetPassword(a) },
+                        { label: a.active === false ? "Reactivate" : "Deactivate", onSelect: () => setActive(a, a.active === false) },
+                        { divider: true },
+                        { label: "Remove admin rights", danger: true, onSelect: () => removeAdminRights(a) },
+                      ]}
+                    />
                   </td>
                 </tr>
               ))}
