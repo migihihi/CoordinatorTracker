@@ -176,6 +176,7 @@ export default function CheckinPage() {
   const [usingSaved, setUsingSaved] = useState(false); // showing data saved on the phone (offline)
   const [cameraSteps, setCameraSteps] = useState(null); // in-app camera open when set
   const [rejected, setRejected] = useState([]); // saved check-ins the server refused
+  const [refreshing, setRefreshing] = useState(false); // showing the saved copy while today's data loads
   const [nearby, setNearby] = useState(null); // { dist, inside } when location access is already allowed
   const [, setClock] = useState(0); // re-render each minute so "time on site" stays current
 
@@ -224,7 +225,9 @@ export default function CheckinPage() {
     }
   }, [userId, selectedLocationId]);
 
-  const loadData = useCallback(async (uid) => {
+  // Loads today's data. With savedOnly it only shows the copy saved on this phone,
+  // which is instant; the start-up code then refreshes it from the server.
+  const loadData = useCallback(async (uid, { savedOnly = false } = {}) => {
     const today = todayKey();
     const cache = readCache(uid);
 
@@ -240,14 +243,45 @@ export default function CheckinPage() {
     };
 
     try {
+      if (savedOnly) throw new Error("saved copy only");
       if (typeof navigator !== "undefined" && !navigator.onLine) throw new Error("offline");
 
-      const { data: assignments, error: aErr } = await supabase
-        .from("location_assignments")
-        .select("location_id, expected_time, store_label, locations(id, name, address, lat, lng, radius_meters, active)")
-        .eq("coordinator_id", uid)
-        .eq("active", true);
+      // All four at once: each is a round trip to Singapore, so waiting for them
+      // one after another made the screen slow to appear on mobile data.
+      const [
+        { data: assignments, error: aErr },
+        { data: logs, error: lErr },
+        { data: leave },
+        { data: announce },
+      ] = await Promise.all([
+        supabase
+          .from("location_assignments")
+          .select("location_id, expected_time, store_label, locations(id, name, address, lat, lng, radius_meters, active)")
+          .eq("coordinator_id", uid)
+          .eq("active", true),
+        supabase
+          .from("attendance_logs")
+          .select("id, location_id, type, captured_at, notes")
+          .eq("coordinator_id", uid)
+          .gte("captured_at", startOfToday())
+          .order("captured_at", { ascending: true }),
+        supabase
+          .from("leave_records")
+          .select("id, reason, note")
+          .eq("coordinator_id", uid)
+          .eq("leave_date", today)
+          .maybeSingle(),
+        // Only announcements addressed to this user.
+        supabase
+          .from("announcements")
+          .select("id, message, created_at, announcement_recipients!inner(coordinator_id)")
+          .eq("announcement_recipients.coordinator_id", uid)
+          .eq("active", true)
+          .order("created_at", { ascending: false })
+          .limit(5),
+      ]);
       if (aErr) throw aErr;
+      if (lErr) throw lErr;
       const list = (assignments || [])
         .filter((a) => a.locations && a.locations.active !== false)
         // A store label (e.g. the store inside a mall) is shown with the site name.
@@ -255,30 +289,6 @@ export default function CheckinPage() {
           location: a.store_label ? { ...a.locations, name: `${a.locations.name} · ${a.store_label}` } : a.locations,
           expected_time: a.expected_time,
         }));
-
-      const { data: logs, error: lErr } = await supabase
-        .from("attendance_logs")
-        .select("id, location_id, type, captured_at, notes")
-        .eq("coordinator_id", uid)
-        .gte("captured_at", startOfToday())
-        .order("captured_at", { ascending: true });
-      if (lErr) throw lErr;
-
-      const { data: leave } = await supabase
-        .from("leave_records")
-        .select("id, reason, note")
-        .eq("coordinator_id", uid)
-        .eq("leave_date", today)
-        .maybeSingle();
-
-      // Only announcements addressed to this user.
-      const { data: announce } = await supabase
-        .from("announcements")
-        .select("id, message, created_at, announcement_recipients!inner(coordinator_id)")
-        .eq("announcement_recipients.coordinator_id", uid)
-        .eq("active", true)
-        .order("created_at", { ascending: false })
-        .limit(5);
 
       setSites(list);
       setTodaysLogs(withQueued(logs || []));
@@ -292,9 +302,11 @@ export default function CheckinPage() {
       setTodaysLogs(withQueued(cache.day === today ? cache.logs || [] : []));
       setLeaveToday(cache.day === today ? cache.leave || null : null);
       setAnnouncements(cache.announcements || []);
-      setUsingSaved(true);
-      const online = typeof navigator === "undefined" || navigator.onLine;
-      if (online && !cache.sites) setError(e?.message || "Couldn't load your sites. Check your connection.");
+      if (!savedOnly) {
+        setUsingSaved(true);
+        const online = typeof navigator === "undefined" || navigator.onLine;
+        if (online && !cache.sites) setError(e?.message || "Couldn't load your sites. Check your connection.");
+      }
     }
 
     setPendingCount(readQueue().filter((r) => r.coordinator_id === uid).length);
@@ -365,6 +377,19 @@ export default function CheckinPage() {
       setUserId(uid);
       setEmail(user.email || "");
 
+      // Show the copy saved on this phone straight away (the check-in button stays
+      // off until the fresh data arrives), then refresh everything from the server.
+      const saved = readCache(uid);
+      if (saved.sites && saved.profile) {
+        setFullName(saved.profile.full_name || user.email);
+        setIsHrAdmin(saved.profile.role === "hr_admin" || saved.profile.role === "super_admin");
+        await loadData(uid, { savedOnly: true });
+        setRefreshing(true);
+        setLoading(false);
+      }
+
+      // The account check and today's data load at the same time.
+      const dataReq = loadData(uid);
       let profile = null;
       try {
         const { data, error: pErr } = await supabase
@@ -396,7 +421,8 @@ export default function CheckinPage() {
       setFullName(profile?.full_name || user.email);
       setIsHrAdmin(profile?.role === "hr_admin" || profile?.role === "super_admin");
 
-      await loadData(uid);
+      await dataReq;
+      setRefreshing(false);
       setLoading(false);
       flushQueue(() => loadData(uid));
     })();
@@ -657,6 +683,8 @@ export default function CheckinPage() {
   // Sync status, shown as a pill in the header.
   const sync = isOffline
     ? { cls: "pending", text: "Offline" }
+    : refreshing
+    ? { cls: "busy", text: "Updating…" }
     : pendingCount > 0
     ? { cls: "pending", text: `${pendingCount} to sync` }
     : usingSaved
@@ -815,7 +843,7 @@ export default function CheckinPage() {
                 <div className="action-zone">
                   <button
                     className={`big-btn ${nextAction === "check_out" ? "checked-in" : ""}`}
-                    disabled={busy || !selectedLocationId}
+                    disabled={busy || refreshing || !selectedLocationId}
                     onClick={openBigButton}
                   >
                     {nextAction === "check_out" ? <IconOut /> : <IconCheck />}
