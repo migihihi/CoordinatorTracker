@@ -469,6 +469,8 @@ a.btn.primary:hover { background: var(--primary-dark); }
 }
 .sync-pill.ok { background: var(--ok-bg); color: var(--ok); }
 .sync-pill.pending { background: var(--warn-bg); color: var(--warn); }
+.sync-pill.busy { background: var(--surface-muted); color: var(--muted); }
+.sync-pill.busy .offline-dot { background: var(--muted); }
 
 .notice {
   display: flex; align-items: flex-start; gap: 10px; background: var(--card); border: 1px solid var(--border);
