@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { supabase } from "../../../lib/supabaseClient";
 import { requireAdmin, localDateKey, startOfLocalDay } from "../../../lib/adminAuth";
 import AdminNav from "../AdminNav";
+import ActionMenu from "../ActionMenu";
 import CredentialsCard from "../CredentialsCard";
 import { normalizeMobile, formatMobile, mobileErrorMessage, MOBILE_HINT } from "../../../lib/mobile";
 import { fetchAll, siteLabel, matchesSearch } from "../../../lib/sites";
@@ -384,7 +385,7 @@ export default function CoordinatorsPage() {
         const inactive = c.active === false;
         return (
           <div className={`card coord-card ${inactive ? "archived" : ""}`} key={c.id}>
-            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", alignItems: "flex-start" }}>
               <div>
                 <h2>{c.full_name || c.email}</h2>
                 <span className="muted">{c.email}</span>
@@ -415,21 +416,18 @@ export default function CoordinatorsPage() {
                   <span className="badge pending" style={{ marginTop: 6 }}>Hasn&apos;t set their own password yet</span>
                 )}
               </div>
-              <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4 }}>
+              <div className="row-actions">
                 <span className={`badge ${st.cls}`}>{st.label}</span>
-                {!inactive && (
-                  <button className="link" style={{ fontSize: "0.85rem" }} disabled={savingId === c.id} onClick={() => resetPassword(c)}>
-                    Reset password
-                  </button>
-                )}
-                <button className="link" style={{ fontSize: "0.85rem", color: inactive ? "var(--primary)" : "var(--danger)" }}
-                  disabled={savingId === c.id} onClick={() => setActive(c, inactive)}>
-                  {inactive ? "Reactivate" : "Deactivate"}
-                </button>
-                <button className="link" style={{ fontSize: "0.85rem", color: "var(--danger)" }}
-                  disabled={savingId === c.id} onClick={() => deleteCoordinator(c)}>
-                  Delete
-                </button>
+                <ActionMenu
+                  label={`Actions for ${c.full_name || c.email}`}
+                  disabled={savingId === c.id}
+                  items={[
+                    !inactive && { label: "Reset password", onSelect: () => resetPassword(c) },
+                    { label: inactive ? "Reactivate" : "Deactivate", onSelect: () => setActive(c, inactive) },
+                    { divider: true },
+                    { label: "Delete account", danger: true, onSelect: () => deleteCoordinator(c) },
+                  ]}
+                />
               </div>
             </div>
 

@@ -8,6 +8,7 @@ import {
 } from "../../../lib/sites";
 import AdminNav from "../AdminNav";
 import MapPicker from "../MapPicker";
+import ActionMenu from "../ActionMenu";
 
 const EMPTY_FORM = {
   name: "", address: "", city: "", province: "", lat: "", lng: "", radius_meters: 200,
@@ -490,34 +491,43 @@ export default function LocationsAdminPage() {
         const editing = editingId === loc.id;
         const canEdit = canEditSite(loc, me);
         return (
-          <div className={`card ${archived ? "archived" : ""} ${loc.needs_review && !archived ? "status-flagged" : ""}`} key={loc.id}>
-            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", alignItems: "flex-start" }}>
-              <div style={{ minWidth: 0 }}>
-                <h2 style={{ marginBottom: 2 }}>
-                  {loc.site_code && <span className="badge super" style={{ marginRight: 6 }}>{loc.site_code}</span>}
-                  {loc.name}
-                  {archived && <span className="badge done" style={{ marginLeft: 6 }}>Archived</span>}
-                  {loc.needs_review && !archived && <span className="badge flagged" style={{ marginLeft: 6 }}>Needs review</span>}
-                </h2>
-                <p className="muted" style={{ margin: 0 }}>
-                  {[loc.chain, [loc.city, loc.province].filter(Boolean).join(", ")].filter(Boolean).join(" · ")}
-                  {" · "}radius {loc.radius_meters}m
-                </p>
-                <p className="muted" style={{ margin: "2px 0 0" }}>
-                  {loc.address || "No address"}
-                </p>
-                <p className="muted" style={{ margin: "2px 0 0" }}>
-                  PM: {(loc.pm_names || []).length ? loc.pm_names.join(", ") : "—"}
-                  {" · "}<a href={mapsLink(loc.lat, loc.lng)} target="_blank" rel="noreferrer">View pin</a>
+          <div className={`card site-item ${archived ? "archived" : ""}`} key={loc.id}>
+            <div className="site-head">
+              <div className="site-head-main">
+                <div className="site-title-row">
+                  {loc.site_code && <span className="code-chip">{loc.site_code}</span>}
+                  <h2 className="site-title">{loc.name}</h2>
+                  {archived && <span className="badge done">Archived</span>}
+                  {loc.needs_review && !archived && <span className="badge flagged">Needs review</span>}
+                </div>
+                <p className="site-address">{loc.address || "No address yet"}</p>
+                <p className="site-meta">
+                  {loc.chain && <span>{loc.chain}</span>}
+                  {(loc.city || loc.province) && <span>{[loc.city, loc.province].filter(Boolean).join(", ")}</span>}
+                  <span>{loc.radius_meters} m radius</span>
+                  <span>PM {(loc.pm_names || []).length ? loc.pm_names.join(", ") : "not set"}</span>
+                  <span><a className="pin-link" href={mapsLink(loc.lat, loc.lng)} target="_blank" rel="noreferrer">
+                    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11Z" /><circle cx="12" cy="10" r="2.5" /></svg>
+                    View pin
+                  </a></span>
                 </p>
               </div>
               {!editing && canEdit && (
-                <div className="site-actions">
-                  {!archived && <button className="link" onClick={() => startEdit(loc)}>Edit</button>}
-                  {archived
-                    ? <button className="link" onClick={() => setArchived(loc, false)}>Restore</button>
-                    : <button className="link" onClick={() => setArchived(loc, true)}>Archive</button>}
-                  <button className="link" style={{ color: "var(--danger)" }} onClick={() => deleteSite(loc)}>Delete</button>
+                <div className="row-actions">
+                  {archived ? (
+                    <button className="btn-quiet" disabled={busy} onClick={() => setArchived(loc, false)}>Restore</button>
+                  ) : (
+                    <button className="btn-quiet" onClick={() => startEdit(loc)}>Edit</button>
+                  )}
+                  <ActionMenu
+                    label={`More actions for ${loc.name}`}
+                    disabled={busy}
+                    items={[
+                      !archived && { label: "Archive site", onSelect: () => setArchived(loc, true) },
+                      !archived && { divider: true },
+                      { label: "Delete site", danger: true, onSelect: () => deleteSite(loc) },
+                    ]}
+                  />
                 </div>
               )}
             </div>
